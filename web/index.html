@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>设备日志异常检测 · 运维看板</title>
+<link rel="icon" href="/static/favicon.svg" />
+<script src="/static/vendor/chart.umd.js"></script>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b23; --panel-2:#1c232d; --line:#273040;
+    --text:#e6edf3; --muted:#8b98a9; --accent:#38bdf8;
+    --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; --grey:#6b7280;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:"PingFang SC","Microsoft YaHei",-apple-system,"Segoe UI",sans-serif;}
+  header{display:flex;align-items:center;justify-content:space-between;
+         padding:18px 26px;border-bottom:1px solid var(--line);background:#10151d;}
+  .brand{display:flex;align-items:baseline;gap:12px}
+  .brand h1{font-size:19px;margin:0;letter-spacing:.5px}
+  .brand span{color:var(--muted);font-size:12px}
+  .meta{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+  .pill{padding:4px 10px;border-radius:999px;border:1px solid var(--line);
+        background:var(--panel-2);color:var(--text)}
+  .pill.good{border-color:#1f7a45;color:#7ee2a8}
+  main{padding:20px 26px 40px;max-width:1500px;margin:0 auto}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+  .kpi{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .kpi .label{font-size:12px;color:var(--muted)}
+  .kpi .value{font-size:26px;font-weight:600;margin-top:6px;letter-spacing:.5px}
+  .kpi .sub{font-size:11px;color:var(--muted);margin-top:4px}
+  .kpi.bad .value{color:var(--bad)} .kpi.warn .value{color:var(--warn)} .kpi.ok .value{color:var(--ok)}
+  .grid{display:grid;grid-template-columns:1.35fr 1fr;gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;min-width:0}
+  .card h2{font-size:14px;margin:0 0 12px;display:flex;align-items:center;gap:8px;font-weight:600}
+  .card h2 .dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+  .card h2 .right{margin-left:auto;font-weight:400;font-size:11px;color:var(--muted)}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th{color:var(--muted);font-weight:500;text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+  td{padding:9px 6px;border-bottom:1px solid #1d2431;line-height:1.5;vertical-align:middle}
+  tr.device-row{cursor:pointer;transition:background .15s}
+  tr.device-row:hover{background:#1b2230}
+  tr.active{background:#1b2635;box-shadow:inset 3px 0 0 var(--accent)}
+  .bar{height:6px;border-radius:3px;background:#243040;overflow:hidden}
+  .bar>i{display:block;height:100%;border-radius:3px}
+  .score{font-variant-numeric:tabular-nums}
+  .tag{font-size:11px;padding:2px 7px;border-radius:5px;border:1px solid transparent}
+  .t-critical{background:#3b1417;color:#ff8b8b;border-color:#5e2126}
+  .t-major{background:#3b2a12;color:#ffc46b;border-color:#5e421c}
+  .t-minor{background:#152a3b;color:#7cc7f5;border-color:#1e415c}
+  .t-ok{background:#12301f;color:#6ee7a2;border-color:#1c4a30}
+  .alert-item{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #1d2431}
+  .alert-item:last-child{border-bottom:none}
+  .alert-item .main{flex:1;min-width:0}
+  .alert-item .dev{font-size:13px;font-weight:600}
+  .alert-item .desc{font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.5}
+  .btn{font-size:11.5px;padding:5px 10px;border-radius:7px;cursor:pointer;
+       border:1px solid #2b3a4d;background:#1a2431;color:var(--text);transition:.15s}
+  .btn:hover{background:#22303f;border-color:#3a4d64}
+  .btn.primary{background:#0f3a52;border-color:#1b5f80;color:#9ad9f7}
+  .btn.primary:hover{background:#144863}
+  .chart-wrap{position:relative;height:270px}
+  .legend{display:flex;gap:14px;font-size:11.5px;color:var(--muted);margin-top:8px}
+  .legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:middle}
+  .empty{color:var(--muted);font-size:12px;padding:18px 0;text-align:center}
+  .scroll{max-height:330px;overflow-y:auto;padding-right:4px}
+  .scroll::-webkit-scrollbar{width:6px}
+  .scroll::-webkit-scrollbar-thumb{background:#2a3546;border-radius:3px}
+  footer{margin-top:22px;color:var(--muted);font-size:11.5px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>设备日志异常检测 · 运维看板</h1>
+    <span>RNN 自编码器（LSTM / GRU）+ 时序数据库</span>
+  </div>
+  <div class="meta">
+    <span class="pill" id="model-pill">模型加载中…</span>
+    <span class="pill" id="data-until">—</span>
+  </div>
+</header>
+
+<main>
+  <section class="kpis">
+    <div class="kpi"><div class="label">在线设备</div><div class="value" id="k-dev">—</div>
+      <div class="sub" id="k-dev-sub">机房设备台账</div></div>
+    <div class="kpi"><div class="label">已检测窗口</div><div class="value" id="k-win">—</div>
+      <div class="sub" id="k-win-sub">14 维特征 · 36 个连续窗口构成一个样本</div></div>
+    <div class="kpi warn"><div class="label">近 24h 异常窗口</div><div class="value" id="k-flag">—</div>
+      <div class="sub" id="k-flag-sub">重构误差超阈值</div></div>
+    <div class="kpi bad"><div class="label">待处理告警</div><div class="value" id="k-alarm">—</div>
+      <div class="sub" id="k-alarm-sub">已接单 / 已闭环</div></div>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h2><span class="dot"></span>设备健康状态<span class="right">点击设备查看近 24 小时曲线</span></h2>
+      <table>
+        <thead><tr><th>设备</th><th>位置</th><th>CPU</th><th>内存</th><th>温度</th>
+        <th>24h 异常</th><th style="width:130px">健康分</th></tr></thead>
+        <tbody id="device-body"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2><span class="dot" style="background:var(--bad)"></span>待处理告警<span class="right" id="alert-count">—</span></h2>
+      <div class="scroll" id="alert-list"><div class="empty">加载中…</div></div>
+    </div>
+
+    <div class="card">
+      <h2><span class="dot" style="background:var(--ok)"></span><span id="curve-title">设备指标曲线</span>
+        <span class="right" id="curve-sub">最近 24 小时</span></h2>
+      <div class="chart-wrap"><canvas id="curve-chart"></canvas></div>
+      <div class="legend">
+        <span><i style="background:#38bdf8"></i>CPU %</span>
+        <span><i style="background:#2dd4bf"></i>内存 %</span>
+        <span><i style="background:#ef4444"></i>模型判定的异常窗口</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span class="dot" style="background:var(--warn)"></span>逐日检测效果
+        <span class="right">TP 命中 / FP 误报 / FN 漏报</span></h2>
+      <div class="chart-wrap"><canvas id="daily-chart"></canvas></div>
+    </div>
+  </section>
+
+  <footer>数据源：sensor_reading / feature_window / anomaly / alert　·　接口：FastAPI　·　检测结果由 RNN 自编码器重构误差生成</footer>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let currentDevice = null;
+let curveChart = null, dailyChart = null;
+
+Chart.defaults.color = "#8b98a9";
+Chart.defaults.font.family = '"PingFang SC","Microsoft YaHei",sans-serif';
+Chart.defaults.font.size = 11;
+
+async function getJSON(url){
+  // 离线快照模式：截图/存档时直接读内联数据，不依赖后端服务
+  if (window.__SNAPSHOT__ && window.__SNAPSHOT__[url]) return window.__SNAPSHOT__[url];
+  const r = await fetch(url);
+  if(!r.ok) throw new Error(url + " -> " + r.status);
+  return r.json();
+}
+const fmt = (v, d=1) => (v===null||v===undefined) ? "—" : Number(v).toFixed(d);
+
+async function loadSummary(){
+  const s = await getJSON("/api/summary");
+  $("#k-dev").textContent = s.devices;
+  $("#k-win").textContent = s.windows.toLocaleString();
+  $("#k-flag").textContent = (s.flagged_24h ?? s.flagged).toLocaleString();
+  $("#k-flag-sub").textContent = "7 天累计 " + s.flagged.toLocaleString()
+      + "（占 " + (s.flag_ratio*100).toFixed(1) + "%）";
+  $("#k-alarm").textContent = s.alerts.pending;
+  $("#k-alarm-sub").textContent = "已接单 " + s.alerts.ack + " · 已闭环 " + s.alerts.closed;
+  if(s.model && s.model.model_name){
+    $("#model-pill").textContent = `${s.model.model_name.toUpperCase()} · F1 ${fmt(s.model.val_f1,3)} · AUC ${fmt(s.model.val_auc,3)}`;
+    $("#model-pill").classList.add("good");
+  }
+  $("#data-until").textContent = "数据截止 " + (s.data_until || "—");
+}
+
+async function loadDevices(){
+  const rows = await getJSON("/api/devices");
+  const tb = $("#device-body");
+  tb.innerHTML = rows.map(d => {
+    const hs = Math.max(0, Math.min(100, Number(d.health_score||0)));
+    const color = hs >= 70 ? "#22c55e" : (hs >= 40 ? "#f59e0b" : "#ef4444");
+    return `<tr class="device-row" data-dev="${d.device_id}">
+      <td><b style="display:block;line-height:1.45">${d.device_id}</b><span style="display:block;margin-top:2px;color:#8b98a9;font-size:11px;line-height:1.45">${d.device_name}</span></td>
+      <td style="color:#8b98a9;font-size:11.5px">${d.location||"—"}</td>
+      <td class="score">${fmt(d.cpu_pct)}%</td>
+      <td class="score">${fmt(d.mem_pct)}%</td>
+      <td class="score">${fmt(d.temp_c)} ℃</td>
+      <td class="score" style="color:${d.anomaly_24h>0?'#ff8b8b':'#8b98a9'}">${d.anomaly_24h}</td>
+      <td><div style="display:flex;align-items:center;gap:8px">
+        <div class="bar" style="flex:1"><i style="width:${hs}%;background:${color}"></i></div>
+        <span class="score" style="width:32px;text-align:right;color:${color}">${fmt(hs,0)}</span>
+      </div></td>
+    </tr>`;
+  }).join("");
+  tb.querySelectorAll(".device-row").forEach(tr => {
+    tr.addEventListener("click", () => {
+      tb.querySelectorAll(".device-row").forEach(x => x.classList.remove("active"));
+      tr.classList.add("active");
+      currentDevice = tr.dataset.dev;
+      loadCurve(currentDevice);
+    });
+  });
+  if(rows.length){ currentDevice = rows[0].device_id; tb.querySelector(".device-row").classList.add("active"); loadCurve(currentDevice); }
+}
+
+async function loadCurve(dev){
+  const d = await getJSON(`/api/devices/${dev}/curve?hours=24`);
+  $("#curve-title").textContent = dev + " · 指标曲线";
+  const labels = d.points.map(p => (p.ts||"").slice(11,16));
+  const cpu = d.points.map(p => p.cpu_pct);
+  const mem = d.points.map(p => p.mem_pct);
+  const marks = d.anomaly_marks.map(m => {
+    const t = (m.window_start||"").slice(11,16);
+    let idx = labels.indexOf(t);
+    if(idx < 0){ // 找最近的时间点
+      const target = new Date((m.window_start||"").replace(" ","T")).getTime();
+      let best=0, bd=Infinity;
+      d.points.forEach((p,i)=>{ const dd=Math.abs(new Date(p.ts.replace(" ","T")).getTime()-target); if(dd<bd){bd=dd;best=i;} });
+      idx = best;
+    }
+    return { x: labels[idx], y: cpu[idx], score: m.score, label: m.true_label };
+  });
+  const data = {
+    labels,
+    datasets: [
+      { type:"line", label:"CPU %", data:cpu, borderColor:"#38bdf8", backgroundColor:"rgba(56,189,248,.12)",
+        borderWidth:1.6, pointRadius:0, fill:true, tension:.25 },
+      { type:"line", label:"内存 %", data:mem, borderColor:"#2dd4bf", borderWidth:1.2,
+        pointRadius:0, borderDash:[4,3], tension:.25 },
+      { type:"scatter", label:"异常窗口", data:marks, backgroundColor:"#ef4444",
+        borderColor:"#ef4444", pointRadius:4, pointHoverRadius:6 }
+    ]
+  };
+  const opt = {
+    responsive:true, maintainAspectRatio:false, animation:false,
+    interaction:{mode:"index", intersect:false},
+    plugins:{
+      legend:{display:false},
+      tooltip:{callbacks:{ label:(c)=>{
+        if(c.dataset.type==="scatter"){
+          const raw = c.raw; return `异常窗口 ${raw.x}  score=${Number(raw.score).toFixed(2)}  真值=${raw.label}`;
+        } return `${c.dataset.label}: ${Number(c.parsed.y).toFixed(1)}%`; } }}
+    },
+    scales:{
+      x:{grid:{color:"#1e2733"}, ticks:{maxTicksLimit:12}},
+      y:{grid:{color:"#1e2733"}, min:0, max:100, title:{display:true,text:"%"}}
+    }
+  };
+  if(curveChart) curveChart.destroy();
+  curveChart = new Chart($("#curve-chart"), {data, options:opt});
+  $("#curve-sub").textContent = `最近 24 小时 · 峰值 CPU ${fmt(d.peak.cpu)}% / 温度 ${fmt(d.peak.temp)}℃`;
+}
+
+async function loadAlerts(){
+  const rows = await getJSON("/api/alerts?status=pending&limit=40");
+  $("#alert-count").textContent = rows.length + " 条";
+  const box = $("#alert-list");
+  if(!rows.length){ box.innerHTML = '<div class="empty">暂无待处理告警，系统运行正常</div>'; return; }
+  box.innerHTML = rows.map(a => `
+    <div class="alert-item">
+      <div class="main">
+        <div class="dev">${a.device_id}　<span class="tag t-${a.severity}">${({critical:"紧急",major:"重要",minor:"一般"})[a.severity]}</span></div>
+        <div class="desc">窗口 ${(a.window_start||"").slice(5,16)}　得分 ${a.score}（阈值 ${a.threshold}，${a.score_ratio} 倍）<br>
+          ${a.device_name} · ${a.location||""}</div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <button class="btn primary" data-ack="${a.alert_id}">接单</button>
+        <button class="btn" data-close="${a.alert_id}">处理完成</button>
+      </div>
+    </div>`).join("");
+  box.querySelectorAll("[data-ack]").forEach(b => b.addEventListener("click", async ()=>{
+    await fetch(`/api/alerts/${b.dataset.ack}/ack`, {method:"POST"}); refresh();
+  }));
+  box.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", async ()=>{
+    await fetch(`/api/alerts/${b.dataset.close}/close`, {method:"POST"}); refresh();
+  }));
+}
+
+async function loadDaily(){
+  const rows = await getJSON("/api/stats/daily?limit=12");
+  const labels = rows.map(r => (r.day||"").slice(5));
+  const data = {
+    labels,
+    datasets:[
+      {label:"TP 命中", data:rows.map(r=>r.tp), backgroundColor:"#22c55e", borderRadius:3},
+      {label:"FP 误报", data:rows.map(r=>r.fp), backgroundColor:"#ef4444", borderRadius:3},
+      {label:"FN 漏报", data:rows.map(r=>r.fn), backgroundColor:"#f59e0b", borderRadius:3}
+    ]
+  };
+  const opt = {
+    responsive:true, maintainAspectRatio:false, animation:false,
+    plugins:{ legend:{position:"bottom", labels:{boxWidth:10, boxHeight:10}} },
+    scales:{ x:{stacked:false, grid:{display:false}},
+             y:{grid:{color:"#1e2733"}, title:{display:true, text:"窗口数"}} }
+  };
+  if(dailyChart) dailyChart.destroy();
+  dailyChart = new Chart($("#daily-chart"), {type:"bar", data, options:opt});
+}
+
+async function refresh(){
+  try{ await Promise.all([loadSummary(), loadDevices(), loadAlerts(), loadDaily()]); }
+  catch(e){ console.error(e); }
+}
+refresh();
+setInterval(() => { loadSummary().catch(()=>{}); loadAlerts().catch(()=>{}); }, 30000);
+</script>
+</body>
+</html>
